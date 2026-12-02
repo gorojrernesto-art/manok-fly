@@ -1,0 +1,12 @@
+name = "flappy-api"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Your GitHub Pages origin (no path, no trailing slash)
+ALLOWED_ORIGIN = "https://YOUR-USERNAME.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "flappy-db"
+database_id = "PASTE-DATABASE-ID-HERE"

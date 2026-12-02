@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flappy Bird</title>
+<style>
+:root{--sky:#6ec6e8;--ink:#1f2a37;--card:#fffdf5;--line:#e3dcc4;--accent:#f2a516;--green:#4caf50;--red:#d64545;}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--sky);color:var(--ink);font-family:"Trebuchet MS",Verdana,sans-serif;display:flex;flex-direction:column;align-items:center}
+header{width:100%;max-width:760px;display:flex;justify-content:space-between;align-items:center;padding:14px 16px}
+h1{margin:0;font-size:1.6rem;letter-spacing:.5px}
+#who{display:flex;gap:10px;align-items:center;font-size:.95rem}
+button{font:inherit;cursor:pointer;border:2px solid var(--ink);background:var(--accent);color:var(--ink);border-radius:8px;padding:8px 14px;font-weight:bold}
+button.alt{background:var(--card)}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px}
+main{display:flex;gap:16px;flex-wrap:wrap;justify-content:center;padding:0 12px 24px;width:100%;max-width:760px}
+#stage{position:relative;width:320px;max-width:100%}
+canvas{display:block;width:100%;border:3px solid var(--ink);border-radius:10px;background:#8fd8f0;touch-action:manipulation}
+.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(31,42,55,.45);border-radius:10px}
+.overlay.hide{display:none}
+.panel{background:var(--card);border:3px solid var(--ink);border-radius:12px;padding:16px;width:100%;text-align:center}
+.panel h2{margin:0 0 10px;font-size:1.2rem}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tabs button{flex:1;background:var(--card)}
+.tabs button.on{background:var(--accent)}
+label{display:block;text-align:left;font-size:.85rem;margin:8px 0 3px}
+input{width:100%;padding:9px;border:2px solid var(--ink);border-radius:8px;font:inherit;background:#fff}
+.msg{min-height:1.3em;margin:8px 0;font-size:.85rem;color:var(--red)}
+.big{font-size:2.2rem;font-weight:bold;margin:4px 0}
+aside{width:260px;max-width:100%;background:var(--card);border:3px solid var(--ink);border-radius:12px;padding:14px;align-self:flex-start}
+aside h2{margin:0 0 8px;font-size:1.1rem}
+ol{margin:0;padding:0;list-style:none}
+li{display:flex;justify-content:space-between;gap:8px;padding:6px 4px;border-bottom:1px solid var(--line)}
+li:last-child{border:0}
+li.me{background:#ffe9a8;border-radius:6px;font-weight:bold}
+li span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.empty{font-size:.9rem;color:#6b7280}
+.hint{font-size:.85rem;margin:6px 0 12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Flappy Bird</h1>
+  <div id="who"></div>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="c" width="320" height="480"></canvas>
+
+    <div id="auth" class="overlay">
+      <div class="panel">
+        <div class="tabs">
+          <button id="tLogin" class="on">Log in</button>
+          <button id="tReg">Register</button>
+        </div>
+        <label for="u">Username</label>
+        <input id="u" autocomplete="username" maxlength="16">
+        <label for="p">Password</label>
+        <input id="p" type="password" autocomplete="current-password">
+        <div id="confirmWrap" style="display:none">
+          <label for="p2">Confirm password</label>
+          <input id="p2" type="password" autocomplete="new-password">
+        </div>
+        <div class="msg" id="msg"></div>
+        <button id="go" style="width:100%">Log in</button>
+      </div>
+    </div>
+
+    <div id="ready" class="overlay hide">
+      <div class="panel">
+        <h2 id="hello"></h2>
+        <p class="hint">Press Space, click, or tap to flap. Fly through the pipes.</p>
+        <button id="start">Play</button>
+      </div>
+    </div>
+
+    <div id="over" class="overlay hide">
+      <div class="panel">
+        <h2>Game over</h2>
+        <div class="big" id="final">0</div>
+        <p class="hint" id="bestLine"></p>
+        <button id="again">Play again</button>
+      </div>
+    </div>
+  </div>
+
+  <aside>
+    <h2>Leaderboard</h2>
+    <ol id="board"></ol>
+  </aside>
+</main>
+
+<script>
+(function(){
+  // ---------- server connection (Cloudflare Worker + D1) ----------
+  // Paste your Worker URL here (no trailing slash):
+  var API = "https://YOUR-WORKER-NAME.YOUR-SUBDOMAIN.workers.dev";
+  var TOKEN_KEY = "flappy_token_v2";
+
+  function getToken(){try{return localStorage.getItem(TOKEN_KEY)}catch(e){return null}}
+  function setToken(t){try{t?localStorage.setItem(TOKEN_KEY,t):localStorage.removeItem(TOKEN_KEY)}catch(e){}}
+
+  async function api(path, opts){
+    opts = opts || {};
+    if(API.indexOf("YOUR-WORKER")>-1) throw new Error("Set the API address at the top of index.html first.");
+    var headers = {"Content-Type":"application/json"}, t = getToken();
+    if(t) headers.Authorization = "Bearer " + t;
+    var r;
+    try{
+      r = await fetch(API + path, {method:opts.method||"GET", headers:headers, body:opts.body?JSON.stringify(opts.body):undefined});
+    }catch(e){ throw new Error("Can’t reach the server. Check your connection."); }
+    var d = await r.json().catch(function(){return {}});
+    if(!r.ok){ var err = new Error(d.error||"Something went wrong."); err.status = r.status; throw err; }
+    return d;
+  }
+
+  var $=function(id){return document.getElementById(id)};
+  var user=null, mode="login", busy=false;
+
+  // ---------- auth UI ----------
+  function setMode(m){
+    mode=m;
+    $("tLogin").classList.toggle("on",m==="login");
+    $("tReg").classList.toggle("on",m==="reg");
+    $("confirmWrap").style.display=m==="reg"?"block":"none";
+    $("go").textContent=m==="reg"?"Create account":"Log in";
+    $("p").autocomplete=m==="reg"?"new-password":"current-password";
+    $("msg").textContent="";
+  }
+  $("tLogin").onclick=function(){setMode("login")};
+  $("tReg").onclick=function(){setMode("reg")};
+
+  async function submit(){
+    if(busy)return;
+    var name=$("u").value.trim(), pw=$("p").value, msg=$("msg");
+    if(!name||!pw){msg.textContent="Enter a username and password.";return}
+    if(mode==="reg"){
+      if(!/^[A-Za-z0-9_]{3,16}$/.test(name)){msg.textContent="Username: 3–16 letters, numbers or underscores.";return}
+      if(pw.length<6){msg.textContent="Password must be at least 6 characters.";return}
+      if(pw!==$("p2").value){msg.textContent="Passwords don’t match.";return}
+    }
+    busy=true; $("go").disabled=true; msg.textContent="";
+    try{
+      var d = await api(mode==="reg"?"/api/register":"/api/login",{method:"POST",body:{username:name,password:pw}});
+      setToken(d.token); $("p").value=$("p2").value="";
+      enter({name:d.username,best:d.best});
+    }catch(e){ msg.textContent=e.message; }
+    busy=false; $("go").disabled=false;
+  }
+  $("go").onclick=submit;
+  ["u","p","p2"].forEach(function(id){$(id).addEventListener("keydown",function(e){if(e.key==="Enter")submit()})});
+
+  function enter(u){
+    user=u;
+    $("auth").classList.add("hide");
+    $("over").classList.add("hide");
+    $("ready").classList.remove("hide");
+    $("hello").textContent="Hi, "+u.name+"!";
+    renderWho(); loadBoard(); reset();
+  }
+  async function logout(){
+    try{ await api("/api/logout",{method:"POST"}); }catch(e){}
+    setToken(null); user=null; state="idle";
+    $("ready").classList.add("hide"); $("over").classList.add("hide");
+    $("auth").classList.remove("hide");
+    $("u").value=""; setMode("login"); renderWho(); loadBoard(); reset();
+  }
+  function renderWho(){
+    var w=$("who"); w.innerHTML="";
+    if(!user)return;
+    var s=document.createElement("span"); s.textContent=user.name; s.style.fontWeight="bold";
+    var b=document.createElement("button"); b.className="alt"; b.textContent="Log out"; b.onclick=logout;
+    w.appendChild(s); w.appendChild(b);
+  }
+
+  // ---------- leaderboard ----------
+  function boardMessage(text){
+    var ol=$("board"); ol.innerHTML="";
+    var li=document.createElement("li"); li.className="empty"; li.textContent=text; ol.appendChild(li);
+  }
+  async function loadBoard(){
+    try{
+      var d = await api("/api/leaderboard");
+      if(!d.leaders.length){boardMessage("No scores yet. Be the first.");return}
+      var ol=$("board"); ol.innerHTML="";
+      d.leaders.forEach(function(r,i){
+        var li=document.createElement("li");
+        if(user&&r.username.toLowerCase()===user.name.toLowerCase())li.className="me";
+        var a=document.createElement("span"); a.textContent=(i+1)+". "+r.username;
+        var b=document.createElement("span"); b.textContent=r.best_score;
+        li.appendChild(a); li.appendChild(b); ol.appendChild(li);
+      });
+    }catch(e){ boardMessage(e.message); }
+  }
+
+  // ---------- game ----------
+  var cv=$("c"), ctx=cv.getContext("2d"), W=320, H=480, GROUND=60, GAP=130, PIPEW=52;
+  var state="idle", bird, pipes, score, frame;
+
+  function reset(){bird={x:80,y:220,v:0,r:13};pipes=[];score=0;frame=0;draw()}
+  function flap(){if(state==="play")bird.v=-6.6}
+  function begin(){reset();state="play";$("ready").classList.add("hide");$("over").classList.add("hide")}
+
+  async function finish(){
+    if(state==="over")return;
+    state="over";
+    $("final").textContent=score;
+    $("bestLine").textContent=score>0?"Saving your score…":"Your best: "+user.best;
+    $("over").classList.remove("hide");
+    if(score>0){
+      try{
+        var d = await api("/api/score",{method:"POST",body:{score:score}});
+        user.best=d.best;
+        $("bestLine").textContent=d.newBest?"New personal best!":"Your best: "+d.best;
+      }catch(e){
+        $("bestLine").textContent="Score not saved: "+e.message;
+        if(e.status===401){setToken(null)}
+      }
+      loadBoard();
+    }
+  }
+
+  function update(){
+    frame++;
+    bird.v+=0.38; bird.y+=bird.v;
+    if(frame%90===1){
+      var top=70+Math.random()*(H-GROUND-GAP-140);
+      pipes.push({x:W,top:top,done:false});
+    }
+    pipes.forEach(function(p){p.x-=2.2});
+    pipes=pipes.filter(function(p){return p.x>-PIPEW});
+    pipes.forEach(function(p){
+      if(!p.done&&p.x+PIPEW<bird.x){p.done=true;score++}
+      var hitX=bird.x+bird.r>p.x&&bird.x-bird.r<p.x+PIPEW;
+      if(hitX&&(bird.y-bird.r<p.top||bird.y+bird.r>p.top+GAP))finish();
+    });
+    if(bird.y+bird.r>H-GROUND||bird.y-bird.r<0)finish();
+  }
+
+  function draw(){
+    ctx.fillStyle="#8fd8f0";ctx.fillRect(0,0,W,H);
+    ctx.fillStyle="#fff";
+    [[50,90],[210,60],[150,150]].forEach(function(c){
+      var x=(c[0]-frame*0.2%400+400)%400-40;
+      ctx.beginPath();ctx.arc(x,c[1],16,0,7);ctx.arc(x+18,c[1]+4,20,0,7);ctx.arc(x+38,c[1],14,0,7);ctx.fill();
+    });
+    pipes.forEach(function(p){
+      ctx.fillStyle="#4caf50";ctx.strokeStyle="#1f2a37";ctx.lineWidth=3;
+      ctx.fillRect(p.x,0,PIPEW,p.top);ctx.strokeRect(p.x,-3,PIPEW,p.top+3);
+      var by=p.top+GAP;
+      ctx.fillRect(p.x,by,PIPEW,H-GROUND-by);ctx.strokeRect(p.x,by,PIPEW,H-GROUND-by);
+      ctx.fillStyle="#6fcf73";ctx.fillRect(p.x-4,p.top-18,PIPEW+8,18);ctx.strokeRect(p.x-4,p.top-18,PIPEW+8,18);
+      ctx.fillRect(p.x-4,by,PIPEW+8,18);ctx.strokeRect(p.x-4,by,PIPEW+8,18);
+    });
+    ctx.fillStyle="#d9c27a";ctx.fillRect(0,H-GROUND,W,GROUND);
+    ctx.fillStyle="#7ac14d";ctx.fillRect(0,H-GROUND,W,10);
+    ctx.strokeStyle="#1f2a37";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(0,H-GROUND);ctx.lineTo(W,H-GROUND);ctx.stroke();
+    // bird
+    ctx.save();ctx.translate(bird.x,bird.y);ctx.rotate(Math.max(-0.5,Math.min(1.2,bird.v*0.08)));
+    ctx.fillStyle="#f2c230";ctx.strokeStyle="#1f2a37";ctx.lineWidth=2.5;
+    ctx.beginPath();ctx.ellipse(0,0,bird.r+3,bird.r,0,0,7);ctx.fill();ctx.stroke();
+    ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(6,-4,5,0,7);ctx.fill();ctx.stroke();
+    ctx.fillStyle="#1f2a37";ctx.beginPath();ctx.arc(8,-4,2,0,7);ctx.fill();
+    ctx.fillStyle="#f26b3a";ctx.beginPath();ctx.moveTo(12,2);ctx.lineTo(22,5);ctx.lineTo(12,9);ctx.closePath();ctx.fill();ctx.stroke();
+    ctx.fillStyle="#e0a41c";ctx.beginPath();ctx.ellipse(-5,4,7,4,-0.3,0,7);ctx.fill();ctx.stroke();
+    ctx.restore();
+    // score
+    if(state==="play"){
+      ctx.font="bold 40px Trebuchet MS, Verdana, sans-serif";ctx.textAlign="center";
+      ctx.lineWidth=6;ctx.strokeStyle="#1f2a37";ctx.strokeText(score,W/2,70);
+      ctx.fillStyle="#fff";ctx.fillText(score,W/2,70);
+    }
+  }
+
+  function loop(){
+    if(state==="play")update();
+    if(state==="play"||state==="over")draw();
+    requestAnimationFrame(loop);
+  }
+
+  $("start").onclick=begin;
+  $("again").onclick=begin;
+  cv.addEventListener("pointerdown",function(e){e.preventDefault();flap()});
+  document.addEventListener("keydown",function(e){
+    if(e.code==="Space"&&state==="play"&&document.activeElement.tagName!=="INPUT"){e.preventDefault();flap()}
+  });
+
+  // ---------- boot ----------
+  reset(); loop();
+  (async function(){
+    if(getToken()){
+      try{ var d = await api("/api/me"); enter({name:d.username,best:d.best}); return; }
+      catch(e){ if(e.status===401)setToken(null); }
+    }
+    loadBoard();
+  })();
+})();
+</script>
+</body>
+</html>
